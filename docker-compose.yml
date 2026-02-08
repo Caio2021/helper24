@@ -1,0 +1,63 @@
+version: '3.8'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: helper24-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: helper24root
+      MYSQL_DATABASE: helper24
+      MYSQL_USER: helper24
+      MYSQL_PASSWORD: helper24pass
+    ports:
+      - '3306:3306'
+    volumes:
+      - mysql_data:/var/lib/mysql
+    command: --default-authentication-plugin=mysql_native_password
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', 'localhost']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: helper24-api
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - '3001:3001'
+    environment:
+      DATABASE_URL: mysql://helper24:helper24pass@mysql:3306/helper24
+      JWT_ACCESS_SECRET: helper24-access-secret-change-in-production
+      JWT_REFRESH_SECRET: helper24-refresh-secret-change-in-production
+      JWT_ACCESS_EXPIRATION: 15m
+      JWT_REFRESH_EXPIRATION: 7d
+      PORT: 3001
+      FRONTEND_URL: http://localhost:3000
+      UPLOAD_DIR: ./uploads
+    volumes:
+      - api_uploads:/app/uploads
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: helper24-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - '3000:3000'
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:3001
+      NEXT_PUBLIC_WS_URL: ws://localhost:3001
+
+volumes:
+  mysql_data:
+  api_uploads:

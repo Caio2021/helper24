@@ -1,0 +1,430 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum UserRole {
+  ADMIN
+  PROPERTY_MANAGER
+  SERVICE_PROVIDER
+  OWNER
+}
+
+enum TaskStatus {
+  PENDING
+  ASSIGNED
+  IN_PROGRESS
+  COMPLETED
+  VERIFIED
+  CANCELLED
+}
+
+enum TaskType {
+  CLEANING
+  DEEP_CLEANING
+  MAINTENANCE
+  INSPECTION
+  LAUNDRY
+  RESTOCKING
+  OTHER
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum ReservationStatus {
+  CONFIRMED
+  CHECKED_IN
+  CHECKED_OUT
+  CANCELLED
+}
+
+enum NotificationType {
+  TASK_ASSIGNED
+  TASK_COMPLETED
+  TASK_OVERDUE
+  RESERVATION_NEW
+  RESERVATION_UPDATED
+  PHOTO_REJECTED
+  SYSTEM
+}
+
+enum ChecklistItemStatus {
+  PENDING
+  COMPLETED
+  SKIPPED
+  FLAGGED
+}
+
+// ============================================
+// USER & AUTHENTICATION
+// ============================================
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  firstName    String   @map("first_name")
+  lastName     String   @map("last_name")
+  phone        String?
+  avatarUrl    String?  @map("avatar_url")
+  role         UserRole @default(SERVICE_PROVIDER)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  refreshTokens    RefreshToken[]
+  managedProperties Property[]       @relation("PropertyManager")
+  ownedProperties  Property[]       @relation("PropertyOwner")
+  taskAssignments  TaskAssignment[]
+  uploadedPhotos   Photo[]
+  notifications    Notification[]
+  createdTasks     Task[]           @relation("TaskCreator")
+  reports          Report[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  token     String    @unique @db.VarChar(500)
+  userId    String    @map("user_id")
+  expiresAt DateTime  @map("expires_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  revokedAt DateTime? @map("revoked_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@map("refresh_tokens")
+}
+
+// ============================================
+// PROPERTIES
+// ============================================
+
+model Property {
+  id              String   @id @default(uuid())
+  name            String
+  description     String?  @db.Text
+  address         String
+  city            String
+  state           String
+  zipCode         String   @map("zip_code")
+  country         String   @default("BR")
+  latitude        Decimal? @db.Decimal(10, 8)
+  longitude       Decimal? @db.Decimal(11, 8)
+  bedroomCount    Int      @default(1) @map("bedroom_count")
+  bathroomCount   Int      @default(1) @map("bathroom_count")
+  maxGuests       Int      @default(2) @map("max_guests")
+  propertyType    String   @default("apartment") @map("property_type")
+  airbnbListingId String?  @unique @map("airbnb_listing_id")
+  icalUrl         String?  @map("ical_url") @db.VarChar(1000)
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  managerId String @map("manager_id")
+  manager   User   @relation("PropertyManager", fields: [managerId], references: [id])
+  ownerId   String? @map("owner_id")
+  owner     User?   @relation("PropertyOwner", fields: [ownerId], references: [id])
+
+  amenities    PropertyAmenity[]
+  photos       PropertyPhoto[]
+  reservations Reservation[]
+  tasks        Task[]
+  checklists   ChecklistTemplate[]
+
+  @@index([managerId])
+  @@index([ownerId])
+  @@index([airbnbListingId])
+  @@map("properties")
+}
+
+model PropertyAmenity {
+  id         String @id @default(uuid())
+  propertyId String @map("property_id")
+  name       String
+  category   String?
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId])
+  @@map("property_amenities")
+}
+
+model PropertyPhoto {
+  id         String   @id @default(uuid())
+  propertyId String   @map("property_id")
+  url        String   @db.VarChar(1000)
+  caption    String?
+  sortOrder  Int      @default(0) @map("sort_order")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId])
+  @@map("property_photos")
+}
+
+// ============================================
+// RESERVATIONS
+// ============================================
+
+model Reservation {
+  id          String            @id @default(uuid())
+  propertyId  String            @map("property_id")
+  guestName   String?           @map("guest_name")
+  guestEmail  String?           @map("guest_email")
+  guestPhone  String?           @map("guest_phone")
+  guestCount  Int?              @map("guest_count")
+  checkIn     DateTime          @map("check_in")
+  checkOut    DateTime          @map("check_out")
+  status      ReservationStatus @default(CONFIRMED)
+  source      String            @default("airbnb")
+  externalId  String?           @unique @map("external_id")
+  notes       String?           @db.Text
+  totalAmount Decimal?          @db.Decimal(10, 2) @map("total_amount")
+  currency    String            @default("BRL")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  tasks    Task[]
+
+  @@index([propertyId])
+  @@index([checkIn, checkOut])
+  @@index([externalId])
+  @@map("reservations")
+}
+
+// ============================================
+// TASKS & ASSIGNMENTS
+// ============================================
+
+model Task {
+  id               String       @id @default(uuid())
+  title            String
+  description      String?      @db.Text
+  type             TaskType     @default(CLEANING)
+  status           TaskStatus   @default(PENDING)
+  priority         TaskPriority @default(MEDIUM)
+  propertyId       String       @map("property_id")
+  reservationId    String?      @map("reservation_id")
+  createdById      String       @map("created_by_id")
+  scheduledDate    DateTime     @map("scheduled_date")
+  scheduledTime    String?      @map("scheduled_time")
+  estimatedMinutes Int?         @map("estimated_minutes")
+  startedAt        DateTime?    @map("started_at")
+  completedAt      DateTime?    @map("completed_at")
+  verifiedAt       DateTime?    @map("verified_at")
+  notes            String?      @db.Text
+  isAutomated      Boolean      @default(false) @map("is_automated")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  property    Property       @relation(fields: [propertyId], references: [id])
+  reservation Reservation?   @relation(fields: [reservationId], references: [id])
+  createdBy   User           @relation("TaskCreator", fields: [createdById], references: [id])
+  assignments TaskAssignment[]
+  photos      Photo[]
+  checklist   TaskChecklist?
+
+  @@index([propertyId])
+  @@index([reservationId])
+  @@index([status])
+  @@index([scheduledDate])
+  @@index([createdById])
+  @@map("tasks")
+}
+
+model TaskAssignment {
+  id         String    @id @default(uuid())
+  taskId     String    @map("task_id")
+  userId     String    @map("user_id")
+  assignedAt DateTime  @default(now()) @map("assigned_at")
+  acceptedAt DateTime? @map("accepted_at")
+  declinedAt DateTime? @map("declined_at")
+  isActive   Boolean   @default(true) @map("is_active")
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([taskId, userId])
+  @@index([userId])
+  @@index([taskId])
+  @@map("task_assignments")
+}
+
+// ============================================
+// CHECKLISTS
+// ============================================
+
+model ChecklistTemplate {
+  id          String   @id @default(uuid())
+  name        String
+  description String?  @db.Text
+  taskType    TaskType @map("task_type")
+  propertyId  String?  @map("property_id")
+  isDefault   Boolean  @default(false) @map("is_default")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  property       Property?              @relation(fields: [propertyId], references: [id])
+  items          ChecklistTemplateItem[]
+  taskChecklists TaskChecklist[]
+
+  @@index([propertyId])
+  @@index([taskType])
+  @@map("checklist_templates")
+}
+
+model ChecklistTemplateItem {
+  id            String  @id @default(uuid())
+  templateId    String  @map("template_id")
+  title         String
+  description   String? @db.Text
+  sortOrder     Int     @default(0) @map("sort_order")
+  requiresPhoto Boolean @default(false) @map("requires_photo")
+  category      String?
+
+  template ChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@index([templateId])
+  @@map("checklist_template_items")
+}
+
+model TaskChecklist {
+  id         String   @id @default(uuid())
+  taskId     String   @unique @map("task_id")
+  templateId String   @map("template_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  task     Task                @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  template ChecklistTemplate   @relation(fields: [templateId], references: [id])
+  items    TaskChecklistItem[]
+
+  @@index([templateId])
+  @@map("task_checklists")
+}
+
+model TaskChecklistItem {
+  id            String              @id @default(uuid())
+  checklistId   String              @map("checklist_id")
+  title         String
+  description   String?             @db.Text
+  sortOrder     Int                 @default(0) @map("sort_order")
+  status        ChecklistItemStatus @default(PENDING)
+  requiresPhoto Boolean             @default(false) @map("requires_photo")
+  completedAt   DateTime?           @map("completed_at")
+  notes         String?             @db.Text
+
+  checklist TaskChecklist @relation(fields: [checklistId], references: [id], onDelete: Cascade)
+  photos    Photo[]
+
+  @@index([checklistId])
+  @@map("task_checklist_items")
+}
+
+// ============================================
+// PHOTOS
+// ============================================
+
+model Photo {
+  id               String    @id @default(uuid())
+  url              String    @db.VarChar(1000)
+  thumbnailUrl     String?   @map("thumbnail_url") @db.VarChar(1000)
+  taskId           String?   @map("task_id")
+  checklistItemId  String?   @map("checklist_item_id")
+  uploadedById     String    @map("uploaded_by_id")
+  caption          String?
+  isVerified       Boolean?  @map("is_verified")
+  verificationNote String?   @map("verification_note") @db.Text
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  task          Task?              @relation(fields: [taskId], references: [id])
+  checklistItem TaskChecklistItem? @relation(fields: [checklistItemId], references: [id])
+  uploadedBy    User               @relation(fields: [uploadedById], references: [id])
+
+  @@index([taskId])
+  @@index([checklistItemId])
+  @@index([uploadedById])
+  @@map("photos")
+}
+
+// ============================================
+// REPORTS
+// ============================================
+
+model Report {
+  id          String    @id @default(uuid())
+  title       String
+  type        String
+  propertyId  String?   @map("property_id")
+  generatedBy String    @map("generated_by")
+  data        Json
+  periodStart DateTime? @map("period_start")
+  periodEnd   DateTime? @map("period_end")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  generator User @relation(fields: [generatedBy], references: [id])
+
+  @@index([type])
+  @@index([generatedBy])
+  @@index([periodStart, periodEnd])
+  @@map("reports")
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String           @map("user_id")
+  type      NotificationType
+  title     String
+  message   String           @db.Text
+  data      Json?
+  isRead    Boolean          @default(false) @map("is_read")
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+// ============================================
+// ICAL SYNC LOG
+// ============================================
+
+model IcalSyncLog {
+  id            String   @id @default(uuid())
+  propertyId    String   @map("property_id")
+  status        String
+  eventsFound   Int      @default(0) @map("events_found")
+  eventsCreated Int      @default(0) @map("events_created")
+  eventsUpdated Int      @default(0) @map("events_updated")
+  errorMessage  String?  @map("error_message") @db.Text
+  syncedAt      DateTime @default(now()) @map("synced_at")
+
+  @@index([propertyId])
+  @@index([syncedAt])
+  @@map("ical_sync_logs")
+}
